@@ -46,6 +46,20 @@ public class MainActivity extends Activity {
     Handler handler = new Handler();
 
     LinkedHashMap<String, ChatData> chats = new LinkedHashMap<>();
+    LinkedHashMap<String, ChannelData> channels = new LinkedHashMap<>();
+    long botId = 0;
+
+    class ChannelData {
+        String id;
+        String name;
+        String adminStatus = "Санҷида нашудааст";
+        ArrayList<String> posts = new ArrayList<>();
+
+        ChannelData(String i, String n) {
+            id = i;
+            name = n;
+        }
+    }
 
     class ChatData {
         String id;
@@ -247,6 +261,8 @@ public class MainActivity extends Activity {
                         ? "TELEGRAM GOLD"
                         : user.optString("first_name","TELEGRAM GOLD");
 
+                    if (user != null) botId = user.optLong("id");
+
                     getPreferences(0).edit()
                         .putString("token",token)
                         .apply();
@@ -336,6 +352,9 @@ public class MainActivity extends Activity {
 
         TextView logo = title("✦ GOLD");
         row.addView(logo,new LinearLayout.LayoutParams(0,-2,1));
+
+        Button channelButton = button("📢 CHANNELS",() -> showChannels());
+        row.addView(channelButton);
 
         Button settings = button("⚙",() -> showSettings());
         row.addView(settings);
@@ -453,6 +472,99 @@ public class MainActivity extends Activity {
         }
     }
 
+    void showChannels() {
+        base();
+        header("📢 CHANNELS","Каналҳои шинохташудаи бот");
+
+        root.addView(button("‹ BACK TO CHATS",() -> showChats()));
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+
+        if (channels.isEmpty()) {
+            TextView empty = text(
+                "Ҳоло канал ёфт нашуд.\n\n" +
+                "Бот бояд дар канал админ бошад ва навсозии channel_post гирад.\n" +
+                "Постҳои нав баъд аз пайвастшавӣ пайдо мешаванд.",
+                14,MUTED
+            );
+            empty.setGravity(Gravity.CENTER);
+            list.addView(empty);
+        }
+
+        for (ChannelData channel : channels.values()) {
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(12),dp(10),dp(12),dp(10));
+            item.setBackground(shape(PANEL,14));
+
+            LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(-1,-2);
+            lp.setMargins(dp(8),dp(5),dp(8),dp(5));
+
+            item.addView(text("📢 " + channel.name,17,WHITE));
+            item.addView(text(
+                "ID: " + channel.id + "\nВазъият: " +
+                channel.adminStatus + "\nПостҳои гирифташуда: " +
+                channel.posts.size(),
+                12,MUTED
+            ));
+
+            item.setOnClickListener(v -> openChannel(channel.id));
+            list.addView(item,lp);
+        }
+    }
+
+    void renderChannels() {
+        if (root != null) {
+            // Рӯйхат ҳангоми кушода будани бахши каналҳо нав мешавад.
+            // Барои навсозӣ тугмаи CHANNELS-ро боз пахш кардан мумкин аст.
+        }
+    }
+
+    void openChannel(String id) {
+        ChannelData channel = channels.get(id);
+        if (channel == null) return;
+
+        base();
+        header(channel.name,"ID: " + channel.id);
+
+        root.addView(text(
+            "Вазъияти бот: " + channel.adminStatus,
+            13,GREEN
+        ));
+
+        root.addView(button("‹ BACK TO CHANNELS",() -> showChannels()));
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout posts = new LinearLayout(this);
+        posts.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(posts);
+
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+
+        if (channel.posts.isEmpty()) {
+            posts.addView(text(
+                "Ҳоло пост гирифта нашудааст. Постҳои нав дар ин ҷо пайдо мешаванд.",
+                14,MUTED
+            ));
+        }
+
+        for (String post : channel.posts) {
+            TextView item = text(post,15,WHITE);
+            item.setBackground(shape(PANEL,14));
+
+            LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(-1,-2);
+            lp.setMargins(dp(8),dp(5),dp(8),dp(5));
+            posts.addView(item,lp);
+        }
+    }
+
     void startPolling() {
         if (polling || token.isEmpty()) return;
 
@@ -492,6 +604,39 @@ public class MainActivity extends Activity {
                             .putInt("offset",offset)
                             .apply();
 
+                        JSONObject membership =
+                            update.optJSONObject("my_chat_member");
+
+                        if (membership != null) {
+                            JSONObject memberChat =
+                                membership.optJSONObject("chat");
+
+                            JSONObject newMember =
+                                membership.optJSONObject("new_chat_member");
+
+                            if (memberChat != null &&
+                                "channel".equals(memberChat.optString("type"))) {
+
+                                String cid = memberChat.optString("id");
+                                String cname = memberChat.optString("title","Channel");
+
+                                ChannelData channel = channels.get(cid);
+                                if (channel == null) {
+                                    channel = new ChannelData(cid,cname);
+                                    channels.put(cid,channel);
+                                }
+
+                                if (newMember != null) {
+                                    channel.adminStatus =
+                                        newMember.optString("status","unknown");
+                                }
+
+                                runOnUiThread(() -> renderChannels());
+                            }
+                        }
+
+                        boolean isChannelPost = update.has("channel_post");
+
                         JSONObject msg =
                             update.optJSONObject("message");
 
@@ -520,6 +665,26 @@ public class MainActivity extends Activity {
                             "text",
                             msg.optString("caption","[Media]")
                         );
+
+                        if (isChannelPost &&
+                            "channel".equals(chat.optString("type"))) {
+
+                            ChannelData channel = channels.get(id);
+
+                            if (channel == null) {
+                                channel = new ChannelData(id,name);
+                                channels.put(id,channel);
+                            }
+
+                            channel.name = name;
+                            channel.posts.add(0,body);
+
+                            if (channel.posts.size() > 100) {
+                                channel.posts.remove(channel.posts.size()-1);
+                            }
+
+                            runOnUiThread(() -> renderChannels());
+                        }
 
                         ChatData data = chats.get(id);
 
