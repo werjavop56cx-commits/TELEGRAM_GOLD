@@ -3,245 +3,769 @@ package com.telegramgold.app;
 import android.app.*;
 import android.os.*;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.content.Context;
 import android.widget.*;
 import android.text.InputType;
+
 import org.json.*;
 import java.net.*;
 import java.io.*;
+import java.util.*;
 
 public class MainActivity extends Activity {
 
     final String API = "https://api.telegram.org/bot";
-    final int BG = Color.rgb(15,15,15);
-    final int GOLD = Color.rgb(212,175,55);
+    final int BG = Color.rgb(13,16,22);
+    final int PANEL = Color.rgb(24,29,38);
+    final int GOLD = Color.rgb(225,185,65);
+    final int WHITE = Color.WHITE;
+    final int MUTED = Color.rgb(155,165,180);
+    final int GREEN = Color.rgb(70,190,130);
 
-    String token = "";
-    EditText input;
-    LinearLayout root, messages;
-    ScrollView scroll;
+    volatile String token = "";
+    volatile boolean polling = false;
+
+    String botName = "TELEGRAM GOLD";
     String selectedChat = "";
 
-    Handler handler = new Handler();
     int offset = 0;
-    boolean polling = false;
 
+    LinearLayout root;
+    LinearLayout chatList;
+    LinearLayout messageList;
+    ScrollView messageScroll;
+    TextView statusText;
+
+    EditText tokenInput;
+    EditText searchInput;
+
+    Handler handler = new Handler();
+
+    LinkedHashMap<String, ChatData> chats = new LinkedHashMap<>();
+
+    class ChatData {
+        String id;
+        String name;
+        String lastMessage = "";
+        ArrayList<ChatMessage> messages = new ArrayList<>();
+
+        ChatData(String i, String n) {
+            id = i;
+            name = n;
+        }
+    }
+
+    class ChatMessage {
+        String text;
+        boolean outgoing;
+
+        ChatMessage(String t, boolean o) {
+            text = t;
+            outgoing = o;
+        }
+    }
+
+    @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
+
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
         token = getPreferences(0).getString("token", "");
+        offset = getPreferences(0).getInt("offset", 0);
 
         showHome();
     }
 
-    TextView text(String s, int size) {
+    int dp(float value) {
+        return (int)(value * getResources().getDisplayMetrics().density);
+    }
+
+    GradientDrawable shape(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+
+    TextView text(String value, int size, int color) {
         TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextColor(GOLD);
+        t.setText(value);
         t.setTextSize(size);
-        t.setPadding(16,14,16,14);
+        t.setTextColor(color);
+        t.setPadding(dp(12),dp(10),dp(12),dp(10));
         return t;
     }
 
-    void base(String title) {
-        root = new LinearLayout(this);
-        root.setOrientation(1);
-        root.setBackgroundColor(BG);
-        root.addView(text(title,25));
-        setContentView(root);
+    TextView title(String value) {
+        TextView t = text(value,23,GOLD);
+        t.setTypeface(null,Typeface.BOLD);
+        return t;
     }
 
-    Button button(String name, Runnable r) {
+    Button button(String value, Runnable action) {
         Button b = new Button(this);
-        b.setText(name);
+        b.setText(value);
         b.setTextColor(Color.BLACK);
-        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GOLD));
-        b.setOnClickListener(v -> r.run());
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        b.setTypeface(null,Typeface.BOLD);
+        b.setBackgroundTintList(
+            android.content.res.ColorStateList.valueOf(GOLD)
+        );
+        b.setOnClickListener(v -> action.run());
         return b;
     }
 
+    EditText edit(String hint) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(MUTED);
+        e.setTextColor(WHITE);
+        e.setTextSize(15);
+        e.setSingleLine(true);
+        e.setPadding(dp(15),dp(12),dp(15),dp(12));
+        e.setBackground(shape(PANEL,14));
+        return e;
+    }
+
+    void base() {
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        setContentView(root);
+    }
+
+    void header(String name, String subtitle) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(8),dp(8),dp(8),dp(5));
+
+        TextView t = title(name);
+        box.addView(t);
+
+        TextView sub = text(subtitle,12,MUTED);
+        box.addView(sub);
+
+        root.addView(box);
+    }
+
     void showHome() {
-        base("✦ TELEGRAM GOLD");
+        polling = false;
+        base();
 
-        root.addView(text("BOT MESSENGER",14));
+        View space = new View(this);
+        root.addView(space,new LinearLayout.LayoutParams(1,dp(55)));
 
-        input = new EditText(this);
-        input.setHint("Bot Token");
-        input.setHintTextColor(Color.GRAY);
-        input.setTextColor(Color.WHITE);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT |
-                InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setText(token);
-        root.addView(input);
+        TextView logo = title("✦ TELEGRAM GOLD");
+        logo.setTextSize(29);
+        logo.setGravity(Gravity.CENTER);
+        root.addView(logo);
 
-        root.addView(button("CONNECT BOT", () -> {
-            token = input.getText().toString().trim();
+        TextView sub = text(
+            "YOUR GOLDEN TELEGRAM BOT MESSENGER",
+            12,GOLD
+        );
+        sub.setGravity(Gravity.CENTER);
+        root.addView(sub);
 
-            if (token.isEmpty()) {
-                toast("Token ворид кунед");
-                return;
-            }
+        View gap = new View(this);
+        root.addView(gap,new LinearLayout.LayoutParams(1,dp(35)));
 
-            new Thread(() -> {
-                try {
-                    JSONObject result = request("getMe", null);
-                    if (result.optBoolean("ok")) {
-                        getPreferences(0).edit()
-                                .putString("token", token).apply();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18),dp(20),dp(18),dp(20));
+        card.setBackground(shape(PANEL,20));
 
-                        runOnUiThread(() -> showChats());
-                    } else {
-                        runOnUiThread(() -> toast("Token нодуруст аст"));
-                    }
-                } catch(Exception e) {
-                    runOnUiThread(() -> toast("Connection error"));
-                }
-            }).start();
-        }));
+        LinearLayout.LayoutParams cp =
+            new LinearLayout.LayoutParams(-1,-2);
+        cp.setMargins(dp(18),0,dp(18),0);
+
+        root.addView(card,cp);
+
+        TextView heading = text("CONNECT YOUR BOT",19,GOLD);
+        heading.setTypeface(null,Typeface.BOLD);
+        card.addView(heading);
+
+        card.addView(text(
+            "Барои пайваст шудан Token-и боти Telegram-ро ворид кун.",
+            13,MUTED
+        ));
+
+        tokenInput = edit("123456:ABC-Your-Bot-Token");
+        tokenInput.setInputType(
+            InputType.TYPE_CLASS_TEXT |
+            InputType.TYPE_TEXT_VARIATION_PASSWORD
+        );
+        tokenInput.setText(token);
+        card.addView(tokenInput);
+
+        View gap2 = new View(this);
+        card.addView(gap2,new LinearLayout.LayoutParams(1,dp(15)));
+
+        card.addView(button("CONNECT BOT  ➜", () -> connectBot()));
 
         root.addView(text(
-                "Secure local token storage\nTelegram Bot API Messenger",14));
+            "🔒 Token дар телефони ту нигоҳ дошта мешавад.\n\n" +
+            "Ин барнома бо Telegram Bot API кор мекунад, " +
+            "на бо аккаунти шахсии Telegram.",
+            12,MUTED
+        ));
+
+        if (!token.isEmpty()) {
+            root.addView(button("OPEN CHATS", () -> {
+                showChats();
+                startPolling();
+            }));
+        }
     }
 
-    JSONObject request(String method, JSONObject data) throws Exception {
-        URL url = new URL(API + token + "/" + method);
-        HttpURLConnection c = (HttpURLConnection)url.openConnection();
-        c.setRequestMethod(data == null ? "GET" : "POST");
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(20000);
+    void connectBot() {
+        String entered = tokenInput.getText().toString().trim();
 
-        if(data != null) {
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type","application/json");
-            c.getOutputStream().write(data.toString().getBytes("UTF-8"));
+        if (entered.isEmpty()) {
+            toast("Token-ро ворид кун");
+            return;
         }
 
-        InputStream is = c.getResponseCode() < 400 ?
-                c.getInputStream() : c.getErrorStream();
+        token = entered;
+        toast("Пайвастшавӣ...");
 
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int n;
-
-        while((n=is.read(buffer))!=-1) out.write(buffer,0,n);
-
-        c.disconnect();
-        return new JSONObject(out.toString("UTF-8"));
-    }
-
-    void showChats() {
-        polling = false;
-        base("✦ TELEGRAM GOLD");
-
-        root.addView(text("Connected bot",14));
-        root.addView(button("REFRESH CHATS", () -> loadUpdates()));
-        root.addView(button("DISCONNECT", () -> {
-            polling = false;
-            token = "";
-            getPreferences(0).edit().remove("token").apply();
-            showHome();
-        }));
-
-        root.addView(text("Recent conversations",18));
-
-        messages = new LinearLayout(this);
-        messages.setOrientation(1);
-
-        ScrollView list = new ScrollView(this);
-        list.addView(messages);
-        root.addView(list, new LinearLayout.LayoutParams(-1,0,1));
-
-        loadUpdates();
-    }
-
-    void loadUpdates() {
         new Thread(() -> {
             try {
-                JSONObject result = request("getUpdates", null);
-                JSONArray updates = result.optJSONArray("result");
+                JSONObject result = request("getMe",null);
 
-                runOnUiThread(() -> {
-                    messages.removeAllViews();
+                if (result.optBoolean("ok")) {
+                    JSONObject user = result.optJSONObject("result");
 
-                    if(updates == null || updates.length()==0) {
-                        messages.addView(text(
-                                "Ҳоло паёми нав нест.\nКорбар бояд аввал ботро Start кунад.",
-                                14));
-                        return;
-                    }
+                    botName = user == null
+                        ? "TELEGRAM GOLD"
+                        : user.optString("first_name","TELEGRAM GOLD");
 
-                    for(int i=0;i<updates.length();i++) {
-                        JSONObject u = updates.optJSONObject(i);
-                        offset = Math.max(offset,
-                                u.optInt("update_id")+1);
+                    getPreferences(0).edit()
+                        .putString("token",token)
+                        .apply();
 
-                        JSONObject msg = u.optJSONObject("message");
-                        if(msg == null) msg = u.optJSONObject("channel_post");
-                        if(msg == null) continue;
+                    runOnUiThread(() -> {
+                        chats.clear();
+                        offset = 0;
+                        getPreferences(0).edit()
+                            .putInt("offset",0).apply();
 
-                        JSONObject chat = msg.optJSONObject("chat");
-                        if(chat == null) continue;
+                        showChats();
+                        startPolling();
+                        toast("Бот пайваст шуд ✓");
+                    });
 
-                        String id = chat.optString("id");
-                        String name = chat.optString("title",
-                                chat.optString("first_name","User"));
-
-                        String body = msg.optString("text","[Media]");
-
-                        Button item = button(name + "  |  " + body,
-                                () -> openChat(id,name));
-
-                        messages.addView(item);
-                    }
-                });
+                } else {
+                    runOnUiThread(() -> toast("Token нодуруст аст"));
+                }
 
             } catch(Exception e) {
-                runOnUiThread(() -> toast("Хатои пайвастшавӣ"));
+                runOnUiThread(() -> toast("Хатои интернет ё сервер"));
             }
         }).start();
     }
 
-    void openChat(String id,String name) {
-        selectedChat = id;
-        base("‹ " + name);
+    JSONObject request(String method, JSONObject data)
+        throws Exception {
 
-        EditText message = new EditText(this);
-        message.setHint("Write a message...");
-        message.setTextColor(Color.WHITE);
-        message.setHintTextColor(Color.GRAY);
-
-        root.addView(message);
-        root.addView(button("SEND MESSAGE", () -> {
-            String value = message.getText().toString().trim();
-            if(value.isEmpty()) return;
-
-            new Thread(() -> {
-                try {
-                    JSONObject data = new JSONObject();
-                    data.put("chat_id",selectedChat);
-                    data.put("text",value);
-
-                    JSONObject result = request("sendMessage",data);
-
-                    runOnUiThread(() -> {
-                        if(result.optBoolean("ok")) {
-                            message.setText("");
-                            toast("Message sent");
-                        } else toast("Send failed");
-                    });
-                } catch(Exception e) {
-                    runOnUiThread(() -> toast("Error"));
-                }
-            }).start();
-        }));
-
-        root.addView(button("BACK TO CHATS", () -> showChats()));
+        return request(method,data,"");
     }
 
-    void toast(String s) {
-        Toast.makeText(this,s,Toast.LENGTH_SHORT).show();
+    JSONObject request(String method, JSONObject data,String query)
+        throws Exception {
+
+        URL url = new URL(API + token + "/" + method + query);
+
+        HttpURLConnection c =
+            (HttpURLConnection)url.openConnection();
+
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        c.setRequestMethod(data == null ? "GET" : "POST");
+
+        if (data != null) {
+            c.setDoOutput(true);
+            c.setRequestProperty(
+                "Content-Type","application/json; charset=UTF-8"
+            );
+
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(data.toString().getBytes("UTF-8"));
+            }
+        }
+
+        int code = c.getResponseCode();
+
+        InputStream is = code < 400
+            ? c.getInputStream()
+            : c.getErrorStream();
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        if (is != null) {
+            byte[] buffer = new byte[4096];
+            int n;
+
+            while ((n = is.read(buffer)) != -1) {
+                out.write(buffer,0,n);
+            }
+            is.close();
+        }
+
+        c.disconnect();
+
+        return new JSONObject(out.toString("UTF-8"));
+    }
+
+    void showChats() {
+        base();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.setPadding(dp(8),dp(5),dp(8),dp(5));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView logo = title("✦ GOLD");
+        row.addView(logo,new LinearLayout.LayoutParams(0,-2,1));
+
+        Button settings = button("⚙",() -> showSettings());
+        row.addView(settings);
+
+        top.addView(row);
+
+        statusText = text("● Connected: " + botName,12,GREEN);
+        top.addView(statusText);
+
+        searchInput = edit("⌕ Search chats...");
+        top.addView(searchInput);
+
+        searchInput.addTextChangedListener(
+            new android.text.TextWatcher() {
+                public void beforeTextChanged(
+                    CharSequence s,int a,int c,int f) {}
+
+                public void onTextChanged(
+                    CharSequence s,int start,int before,int count) {
+                    renderChats();
+                }
+
+                public void afterTextChanged(
+                    android.text.Editable e) {}
+            }
+        );
+
+        root.addView(top);
+
+        TextView heading = text("MESSAGES",14,GOLD);
+        heading.setTypeface(null,Typeface.BOLD);
+        root.addView(heading);
+
+        ScrollView scroll = new ScrollView(this);
+        chatList = new LinearLayout(this);
+        chatList.setOrientation(LinearLayout.VERTICAL);
+
+        scroll.addView(chatList);
+
+        root.addView(scroll,new LinearLayout.LayoutParams(
+            -1,0,1
+        ));
+
+        renderChats();
+    }
+
+    void renderChats() {
+        if (chatList == null) return;
+
+        chatList.removeAllViews();
+
+        String query = searchInput == null
+            ? ""
+            : searchInput.getText().toString().toLowerCase();
+
+        for (ChatData chat : chats.values()) {
+            if (!chat.name.toLowerCase().contains(query) &&
+                !chat.lastMessage.toLowerCase().contains(query)) {
+                continue;
+            }
+
+            LinearLayout item = new LinearLayout(this);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(8),dp(8),dp(8),dp(8));
+            item.setBackground(shape(PANEL,15));
+
+            LinearLayout.LayoutParams ip =
+                new LinearLayout.LayoutParams(-1,-2);
+            ip.setMargins(dp(8),dp(4),dp(8),dp(4));
+
+            TextView avatar = text("✦",22,GOLD);
+            avatar.setGravity(Gravity.CENTER);
+            avatar.setBackground(shape(BG,50));
+
+            item.addView(avatar,new LinearLayout.LayoutParams(
+                dp(52),dp(52)
+            ));
+
+            LinearLayout details = new LinearLayout(this);
+            details.setOrientation(LinearLayout.VERTICAL);
+
+            TextView name = text(chat.name,16,WHITE);
+            name.setTypeface(null,Typeface.BOLD);
+
+            TextView last = text(
+                chat.lastMessage.isEmpty()
+                    ? "Паём нест"
+                    : chat.lastMessage,
+                13,MUTED
+            );
+
+            details.addView(name);
+            details.addView(last);
+
+            item.addView(details,new LinearLayout.LayoutParams(
+                0,-2,1
+            ));
+
+            item.setOnClickListener(v ->
+                openChat(chat.id)
+            );
+
+            chatList.addView(item,ip);
+        }
+
+        if (chatList.getChildCount() == 0) {
+            TextView empty = text(
+                "Ҳоло чат нест.\n\n" +
+                "Корбар бояд аввал ба боти ту /start фиристад.\n" +
+                "Баъд паёми ӯ дар ин ҷо пайдо мешавад.",
+                15,MUTED
+            );
+            empty.setGravity(Gravity.CENTER);
+            chatList.addView(empty);
+        }
+    }
+
+    void startPolling() {
+        if (polling || token.isEmpty()) return;
+
+        polling = true;
+
+        new Thread(() -> {
+            while (polling) {
+                try {
+                    String query = "?offset=" + offset +
+                        "&timeout=20";
+
+                    JSONObject result =
+                        request("getUpdates",null,query);
+
+                    if (!result.optBoolean("ok")) {
+                        Thread.sleep(3000);
+                        continue;
+                    }
+
+                    JSONArray updates =
+                        result.optJSONArray("result");
+
+                    if (updates == null) continue;
+
+                    for (int i=0;i<updates.length();i++) {
+                        JSONObject update =
+                            updates.optJSONObject(i);
+
+                        if (update == null) continue;
+
+                        offset = Math.max(
+                            offset,
+                            update.optInt("update_id") + 1
+                        );
+
+                        getPreferences(0).edit()
+                            .putInt("offset",offset)
+                            .apply();
+
+                        JSONObject msg =
+                            update.optJSONObject("message");
+
+                        if (msg == null) {
+                            msg = update.optJSONObject("channel_post");
+                        }
+
+                        if (msg == null) continue;
+
+                        JSONObject chat =
+                            msg.optJSONObject("chat");
+
+                        if (chat == null) continue;
+
+                        String id = chat.optString("id");
+
+                        String name = chat.optString(
+                            "title",
+                            chat.optString(
+                                "first_name",
+                                chat.optString("username","Telegram User")
+                            )
+                        );
+
+                        String body = msg.optString(
+                            "text",
+                            msg.optString("caption","[Media]")
+                        );
+
+                        ChatData data = chats.get(id);
+
+                        if (data == null) {
+                            data = new ChatData(id,name);
+                            chats.put(id,data);
+                        }
+
+                        data.name = name;
+                        data.lastMessage = body;
+                        data.messages.add(
+                            new ChatMessage(body,false)
+                        );
+
+                        ChatData finalData = data;
+
+                        runOnUiThread(() -> {
+                            if (selectedChat.equals(finalData.id)) {
+                                renderMessages();
+                            } else {
+                                renderChats();
+                            }
+                        });
+                    }
+
+                } catch(Exception e) {
+                    try {
+                        Thread.sleep(3000);
+                    } catch(Exception ignored) {}
+                }
+            }
+        }).start();
+    }
+
+    void openChat(String id) {
+        selectedChat = id;
+
+        ChatData chat = chats.get(id);
+        if (chat == null) return;
+
+        base();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(5),dp(5),dp(5),dp(5));
+
+        Button back = button("‹",() -> {
+            selectedChat = "";
+            showChats();
+        });
+
+        top.addView(back);
+
+        LinearLayout nameBox = new LinearLayout(this);
+        nameBox.setOrientation(LinearLayout.VERTICAL);
+
+        nameBox.addView(text(chat.name,18,WHITE));
+        nameBox.addView(text("Telegram Bot Chat",11,GREEN));
+
+        top.addView(nameBox,new LinearLayout.LayoutParams(
+            0,-2,1
+        ));
+
+        root.addView(top);
+
+        messageScroll = new ScrollView(this);
+        messageList = new LinearLayout(this);
+        messageList.setOrientation(LinearLayout.VERTICAL);
+        messageList.setPadding(dp(8),dp(10),dp(8),dp(10));
+
+        messageScroll.addView(messageList);
+
+        root.addView(messageScroll,new LinearLayout.LayoutParams(
+            -1,0,1
+        ));
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        bottom.setPadding(dp(5),dp(5),dp(5),dp(5));
+
+        EditText input = edit("Write a message...");
+
+        bottom.addView(input,new LinearLayout.LayoutParams(
+            0,-2,1
+        ));
+
+        Button send = button("➤",() -> {
+            String value = input.getText().toString().trim();
+
+            if (value.isEmpty()) return;
+
+            sendMessage(id,value,input);
+        });
+
+        bottom.addView(send);
+
+        root.addView(bottom);
+
+        renderMessages();
+    }
+
+    void renderMessages() {
+        if (messageList == null) return;
+
+        ChatData chat = chats.get(selectedChat);
+        if (chat == null) return;
+
+        messageList.removeAllViews();
+
+        for (ChatMessage msg : chat.messages) {
+            LinearLayout line = new LinearLayout(this);
+            line.setGravity(
+                msg.outgoing
+                    ? Gravity.RIGHT
+                    : Gravity.LEFT
+            );
+
+            TextView bubble = text(
+                msg.text,
+                15,
+                WHITE
+            );
+
+            bubble.setMaxWidth(
+                (int)(getResources().getDisplayMetrics().widthPixels * 0.78)
+            );
+
+            bubble.setBackground(shape(
+                msg.outgoing
+                    ? Color.rgb(105,83,34)
+                    : PANEL,
+                16
+            ));
+
+            LinearLayout.LayoutParams bp =
+                new LinearLayout.LayoutParams(-2,-2);
+
+            bp.setMargins(dp(4),dp(4),dp(4),dp(4));
+
+            line.addView(bubble,bp);
+            messageList.addView(line);
+        }
+
+        messageScroll.post(() ->
+            messageScroll.fullScroll(View.FOCUS_DOWN)
+        );
+    }
+
+    void sendMessage(
+        String chatId,
+        String value,
+        EditText input
+    ) {
+        input.setEnabled(false);
+
+        new Thread(() -> {
+            try {
+                JSONObject data = new JSONObject();
+                data.put("chat_id",chatId);
+                data.put("text",value);
+
+                JSONObject result =
+                    request("sendMessage",data);
+
+                runOnUiThread(() -> {
+                    input.setEnabled(true);
+
+                    if (result.optBoolean("ok")) {
+                        ChatData chat = chats.get(chatId);
+
+                        if (chat != null) {
+                            chat.messages.add(
+                                new ChatMessage(value,true)
+                            );
+                            chat.lastMessage = value;
+                        }
+
+                        input.setText("");
+                        renderMessages();
+                    } else {
+                        toast("Паём фиристода нашуд");
+                    }
+                });
+
+            } catch(Exception e) {
+                runOnUiThread(() -> {
+                    input.setEnabled(true);
+                    toast("Хатои интернет");
+                });
+            }
+        }).start();
+    }
+
+    void showSettings() {
+        base();
+
+        header("⚙ SETTINGS","TELEGRAM GOLD");
+
+        root.addView(text("Bot: " + botName,15,WHITE));
+
+        root.addView(button("BACK TO CHATS",() -> showChats()));
+
+        root.addView(button("CHANGE BOT TOKEN",() -> {
+            polling = false;
+            showHome();
+        }));
+
+        root.addView(button("DISCONNECT BOT",() -> {
+            polling = false;
+            token = "";
+            offset = 0;
+            selectedChat = "";
+            chats.clear();
+
+            getPreferences(0).edit()
+                .clear()
+                .apply();
+
+            showHome();
+        }));
+
+        root.addView(text(
+            "TELEGRAM GOLD\nBot API Messenger",
+            12,MUTED
+        ));
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!selectedChat.isEmpty()) {
+            selectedChat = "";
+            showChats();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        polling = false;
+        super.onDestroy();
+    }
+
+    void toast(String value) {
+        Toast.makeText(
+            this,value,Toast.LENGTH_SHORT
+        ).show();
     }
 }
